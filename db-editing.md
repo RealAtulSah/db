@@ -4,60 +4,70 @@
 - **Project**: DB File Explorer
 - **Purpose**: A complete, modern, responsive in-browser database management web application that allows users to upload, inspect, query, search, filter, edit, and export database files (primarily SQLite `.db`, `.sqlite`, `.sqlite3`, `.db3`, etc., and SQL script dump `.sql` files) directly via browser without installing software or requiring a backend server.
 - **Primary Users**: Developers, data analysts, students, and users needing quick, secure, local inspection and editing of database files.
-- **Current Version / Stage**: v1.1.1 (Detailed README Documentation & Memory File Compliance)
+- **Current Version / Stage**: v1.2.0 (Large-File Streaming, Heap WASM Execution, Security Hardening, Accessibility & Documentation Sync)
 - **Technology Stack**:
-  - Frontend: HTML5, Vanilla CSS3 (Custom design system with dark/light themes, responsive layout, glassmorphism accents, curated typography), Vanilla JavaScript (ES6+ modular architecture).
-  - Database Engine: SQL.js (SQLite compiled to WebAssembly `sql-wasm.js` / `sql-wasm.wasm`).
-  - Data Export: SheetJS (`xlsx.full.min.js`) for Excel (.xlsx), custom CSV/JSON/SQL dump generation.
-  - UI Icons: Pure SVG icons (strictly adhering to the Global UI Icon Rule).
-- **Repository / Deployment**: `https://github.com/RealAtulSah/db.git` (branch `main`). Local static server (`serve` on port 3000), client-side only (zero data transmitted to external servers).
+  - Frontend: HTML5, Vanilla CSS3 (Custom design system, native `<dialog>` and Popover API support, responsive layout, `@media (forced-colors: active)`, `@media (prefers-reduced-motion: reduce)`), Vanilla JavaScript (ES6+ modular architecture).
+  - Database Engine: SQL.js (`lib/sql-wasm.js` / `lib/sql-wasm.wasm`, SQLite 3 compiled to WebAssembly).
+  - Data Export: SheetJS (`lib/xlsx.full.min.js`) for Excel (`.xlsx`), streaming/chunked RFC 4180 CSV and JSON, and `.db` binary export.
+  - UI Icons: Pure inline SVG icons (strictly adhering to the Global UI Icon Rule).
+- **Repository / Deployment**: `https://github.com/RealAtulSah/db.git` (branch `main`). Static HTTP server, client-side only (zero database data transmitted to external servers).
 
 ---
 
 ## 5. Current Project State
-- **Current Status**: All primary features fully functional and verified. Dev server running on `http://localhost:3000`. Detailed documentation in README.md.
+- **Current Status**: Large-file memory/bounds fixes, full-stack client-side security hardening, native `<dialog>` & WCAG/responsive UI updates, and documentation (`README.md`, `db-editing.md`) are implemented and verified.
 - **Completed Features**:
-  - Comprehensive README.md created covering architecture, features, supported formats, usage guide, keyboard shortcuts, security, and local setup.
-  - Local SQLite WASM engine integration with binary file reader.
-  - Direct `.sql` script/dump file parsing and execution into in-memory SQLite database (with automatic dialect cleaning for MySQL/Postgres dump boilerplate).
-  - File format signature detection (SQLite 3 header validation, SQL script recognition, format metadata).
-  - Database schema & table inspector (tables, views, indexes, row counts, column types, constraints).
-  - Tabular record viewer with pagination, sorting, search & filtering, inline editing, column visibility toggling.
-  - Interactive SQL Query Editor with syntax highlighting/monospace display, query history, predefined helper queries, execution time tracking, and result grids.
-  - Record CRUD Editor (Insert new record, Edit existing row, Delete row with confirmation, NULL value handling, PK awareness).
-  - Export Manager (Table or query results to CSV, JSON, Excel .xlsx, SQL INSERT statements, and downloaded modified `.db` binary).
-  - Built-in Sample Database: 1-click loading of realistic e-commerce database with 5 tables (`categories`, `customers`, `products`, `orders`, `order_items`), 1 view (`v_customer_order_summary`), and 4 indexes.
-  - Reset to original state functionality with safety prompt.
-  - Unsaved changes indicator and window unload warning.
-  - Responsive modern layout with sidebar navigation, database summary status bar, modals, and pure SVG icons.
-  - Author attribution in footer statusbar and welcome screen: "Developed by Atul Sah" linking to `https://atulsah.in`.
-  - Complete removal of all em dashes and en dashes across all project files.
+  - Local SQLite 3 WASM engine integration (`lib/sql-wasm.js` / `lib/sql-wasm.wasm`) accepting `File`/`Blob`/`ArrayBuffer`/`Uint8Array` directly in `Database.open(input, name, { onProgress })`.
+  - Heap-allocated SQL statement execution via `db.iterateStatements` (`execHeapStatement`, `execHeapQuery`) avoiding Emscripten `stackAlloc` out-of-bounds crashes on multi-megabyte SQL statements.
+  - 1 MB (`1,048,576`-byte) chunked `.sql` streaming (`executeSqlStream`) with single-pass state-machine parser (`createSqlStreamParser`), 1,000-statement `BEGIN`/`COMMIT` transaction batching, main-thread yielding, and live `<progress>` telemetry.
+  - MySQL/MariaDB/phpMyAdmin dump normalization (`cleanCreateTable`, `convertAlterTableKeys`, `normalizeSqlStringEscapes`, `INSERT IGNORE` translation, `ENUM`/`SET`/date/charset cleanup).
+  - Lazy reset snapshots & memory-saving mode: header-only (512-byte) inspection before full load, zero redundant `bytes.slice()` on `.db` open, deferred `db.export()` for `.sql`, and reset snapshot skip above `100 MB` `.db` / `25 MB` `.sql` (`getInfo().canReset`), plus `> 100 MB` warning toast and `> 300 MB` confirmation modal.
+  - File format signature detection (`FormatDetector`): prioritizes SQLite 3 magic + page-size validation, detects `.sql` (UTF-8 BOM and NUL-byte guard), and identifies Access (`.mdb`/`.accdb`), Berkeley DB, and H2 files.
+  - Database overview & schema inspector (formats, counts, lazy `COUNT(*)` skip for `> 50` tables, `PRAGMA table_info`, full `sqlite_master` DDL).
+  - Tabular record viewer (`TableView`) with pagination (`25/50/100/250`), accessible `<th scope="col">` sorting (`aria-sort`, live-region announcements), incremental grid refresh preserving `#table-search` focus, Record Inspector modal (200,000-char display truncation), and Schema modal.
+  - Compound column filter builder (`SearchFilter`) with text/numeric operators and inline validation, plus dedicated **Search & Filter** section table switching (`#search-table-select`).
+  - Interactive SQL Query Editor (`QueryEditor`) with `Tab` indentation, `Ctrl/Cmd+Enter` execution, starter snippets, session Query History (up to 50), multi-result-set selector, paginated results (`50/100/250/500`), and destructive-SQL confirmation dialog.
+  - Record CRUD Editor (`RecordEditor`) with `_rowid_` fallback for keyless tables (`includeRowId: true`), `WITHOUT ROWID` non-BLOB fallback, read-only BLOB and >200 KB text guards, NULL checkboxes, and `Object.create(null)` + `Object.defineProperty` `__proto__` safety.
+  - Streaming & formatted Export Manager (`ExportManager`): `streamTableData`-backed `exportTableCSV` and `exportTableJSON`, chunked `exportCSV` / `exportJSON`, SheetJS single/multi-table Excel (`.xlsx`) export (5,000-row style threshold, 32,767-char cell cap, 1,048,575-row sheet cap, >31-char sheet name deduplication), CWE-1236 formula neutralization on headers & cells, filename sanitization, and `_modified.db` download.
+  - Client-side security hardening: CSP `<meta>` (`script-src 'self' 'wasm-unsafe-eval'`, `object-src 'none'`, `base-uri 'self'`), `referrer=no-referrer`, zero inline scripts/handlers, complete `& < > " '` escaping (`App.escapeHTML`, `TableView.escapeHTML`), parameterized queries with `ASC`/`DESC` allowlisting, and multi-statement/CTE/`backslashEscapes: false` destructive-SQL detection.
+  - Native `<dialog id="app-dialog">` modal system (`showModal()`, `closedby` + pointer light-dismiss fallback, smart autofocus), Popover API (`popover="manual"`) top-layer notification sync, and responsive mobile layout verified at `375x812`.
+  - Built-in Demo E-Commerce Database (`sample_ecommerce.db`: 5 tables, 4 indexes, 1 view).
+  - Attribution `Developed by Atul Sah` linking to `https://atulsah.in` in status bar footer, welcome screen, and `README.md`.
+  - Comprehensive `README.md` with technology stack badges, Level 0/1/2 Mermaid DFDs, and verified codebase documentation.
 - **In Progress**: None.
 - **Planned**: Direct CSV / JSON import into SQLite tables.
 - **Current Known Issues**: None.
 - **Current Constraints**:
-  - Pure Vanilla JS, HTML, CSS; no modern frontend framework (React/Vue) or Tailwind CSS.
+  - Pure Vanilla JS, HTML5, CSS3; no frontend framework or build step.
   - Local in-browser execution only; SQLite WASM runs in memory.
-  - Strict SVG icon rule: No representative emojis in UI elements.
-  - No em dashes or en dashes in UI, documentation, or source comments.
+  - CSP in `index.html` forbids inline scripts and inline event handlers.
+  - Strict SVG icon rule: zero representative emojis in UI or documentation.
+  - Zero em dashes (`\u2014`) or en dashes (`\u2013`) in UI, documentation, or source comments.
 
 ---
 
 ## 6. Current Session
 - **Status**: Completed
-- **Started**: 2026-10-14
-- **Current task**: Create detailed README.md documentation and ensure memory file compliance.
-- **Last meaningful milestone**: Created comprehensive README.md and migrated memory file to db-editing.md.
+- **Started**: 2026-12-11
+- **Current task**: Fix large-file out-of-bounds/memory errors, conduct security audit & remediation, apply modern web accessibility/UI improvements, verify E2E in Chromium, and update `README.md` and `db-editing.md`.
+- **Last meaningful milestone**: All code changes verified by security audit and Playwright Chromium E2E suite (including 71 MB `.db`, 125 MB `.db`, 31 MB `.sql`, 9.7 MB single-INSERT `.sql`, XSS/prototype/formula/`_rowid_` edge cases, and `375x812` mobile viewport); `README.md` and `db-editing.md` updated to match verified implementation.
 - **Current Objective**: Complete.
 - **Completed In This Session**:
-  - Migrated memory file from `editing.md` to `db-editing.md` per project memory naming guidelines.
-  - Created detailed, comprehensive `README.md` containing features, supported file types, architecture map, module breakdown, local server instructions, step-by-step usage guide, keyboard shortcuts reference, security and privacy specs, author attribution, and third-party licenses.
-  - Validated that `README.md` contains zero em dashes, zero en dashes, and zero emoji icons.
-- **Still Outstanding In This Session**: None.
+  - Updated `js/database.js` and `js/detector.js` for heap-allocated `iterateStatements` execution, 1 MB `.sql` streaming, lazy reset snapshots (`canReset`), parameterized `buildWhereClause`, and multi-statement/CTE/backslash-safe `classifySQL`.
+  - Updated `index.html`, `css/style.css`, `js/app.js`, and `js/notifications.js` for CSP/`no-referrer` hardening, direct `File` streaming with `<progress>` feedback, native `<dialog>` modals, Popover API notification top-layer sync, responsive `375x812` layout, and `#status-modified` reset sync.
+  - Updated `js/table-view.js`, `js/query-editor.js`, `js/search-filter.js`, `js/record-editor.js`, and `js/export-manager.js` for complete quote-safe HTML escaping, paginated query results (`50/100/250/500`), `_rowid_` keyless row CRUD, `__proto__` safety, CWE-1236 formula neutralization, and async streaming CSV/JSON exports.
+  - Updated `README.md` with stack badges, Level 0/1/2 Mermaid DFDs, and accurate feature/security/architecture documentation, and updated `db-editing.md`.
+- **Still Outstanding In This Session**: Final doc verification by verifier.
 
 ---
 
 ## 7. Active Tasks
+- [x] Diagnose and fix large-file WASM stack overflow / memory bounds errors (`.db` and `.sql`)
+- [x] Perform security audit and remediate DOM XSS, SQLi, formula injection, prototype collision, and CSP findings
+- [x] Add paginated SQL query results (`50/100/250/500`), `_rowid_` keyless CRUD fallback, and streaming CSV/JSON export
+- [x] Migrate modals to native `<dialog>`, add Popover API notification sync, and fix `375x812` mobile overflow and reset status bar indicator
+- [x] Run E2E Playwright Chromium verification suite and syntax/dash/emoji scans
+- [x] Update `README.md` (badges, Level 0/1/2 DFDs, accurate feature/security/large-file docs) and `db-editing.md`
 - [x] Create detailed README.md documentation
 - [x] Rename memory file to db-editing.md per rules
 - [x] Remove all em dashes across the codebase
@@ -71,31 +81,62 @@
 
 ## 8. Important Constraints
 - **Global UI Icon Rule**: Do not use representative emojis for UI buttons, tabs, indicators, status badges, or actions. Use crisp inline SVG icons.
-- **Privacy & Security**: Zero upload to remote servers. All file processing and WASM operations must happen client-side.
-- **Performance**: Handle pagination gracefully for tables with thousands of rows.
+- **Privacy & Security**: Zero upload to remote servers. Maintain `index.html` CSP (`script-src 'self' 'wasm-unsafe-eval'`, zero inline scripts/handlers) and `referrer=no-referrer`, full `& < > " '` escaping, parameterized SQL, CWE-1236 formula neutralization, and `Object.create(null)` prototype safety.
+- **Performance & WASM Memory**: Keep large-file `.sql` execution on heap-allocated `db.iterateStatements` (avoid `db.exec`/`db.run` stack overflow), preserve 1 MB streaming and lazy reset snapshot thresholds (`>100MB` `.db`, `>25MB` `.sql`), and avoid full-array spread operators.
 - **Framework restriction**: Vanilla JavaScript, Vanilla CSS, semantic HTML5.
-- **Typography**: Do not use em dashes or en dashes.
+- **Typography**: Do not use em dashes (`\u2014`) or en dashes (`\u2013`).
 
 ---
 
 ## 9. Architecture
-- `index.html`: Entry point, loads stylesheet, fonts, dependencies, and application scripts.
-- `css/style.css`: Comprehensive design system (dark/light tokens, grid layouts, tables, modals, forms, toast notifications, code editors, tabs).
-- `lib/sql-wasm.js` & `lib/sql-wasm.wasm`: SQLite engine compiled to WebAssembly.
-- `lib/xlsx.full.min.js`: Local SheetJS library for Excel export.
-- `js/notifications.js`: Toast notification system (`Notifications.show`, `Notifications.error`, etc.).
-- `js/detector.js`: Magic bytes and header inspection for database format detection including `.sql` scripts.
-- `js/database.js`: SQLite WASM wrapper, manages connection, schema parsing, SQL script executor, MySQL dump sanitizer, query execution, export of binary DB, sample database generator.
-- `js/table-view.js`: Table record inspector with sorting, pagination, search filter, and column toggle.
-- `js/query-editor.js`: SQL console, query history, snippet templates, result rendering, execution stats.
-- `js/record-editor.js`: Modal forms for Inserting, Updating, and Deleting records.
-- `js/export-manager.js`: Exporters for CSV, JSON, XLSX, SQL, and SQLite binary.
-- `js/search-filter.js`: Advanced column-based search and filter builder.
-- `js/app.js`: Main application coordinator, routing between sections, drag-and-drop handlers, modal controller, status bar.
+- `index.html`: Entry point, CSP and `no-referrer` meta tags, Google Fonts links, stylesheet, vendored scripts, and module loaders (no inline scripts).
+- `css/style.css`: Design system tokens, layout grid, data grid and `.data-grid__sort-btn` styles, native `<dialog>` modal styling, `.notifications[popover]` styling, `@media (max-width: 600px)`, `@media (pointer: coarse)`, `@media (prefers-reduced-motion: reduce)`, and `@media (forced-colors: active)`.
+- `lib/sql-wasm.js` & `lib/sql-wasm.wasm`: SQLite 3 engine compiled to WebAssembly.
+- `lib/xlsx.full.min.js`: Local SheetJS library for Excel (`.xlsx`) export.
+- `js/notifications.js`: Accessible toast notification system (`Notifications.show`, `success`, `error`, `warning`, `info`, `syncTopLayer`) with Popover API top-layer support and hover/focus pause.
+- `js/detector.js`: 512-byte header inspection and format detector (`FormatDetector.detect`, `validateSQLiteHeader`, `getAcceptedExtensions`).
+- `js/database.js`: SQLite WASM wrapper (`Database`), 1 MB `.sql` streaming parser (`executeSqlStream`, `createSqlStreamParser`), MySQL/MariaDB normalizer, heap-allocated `iterateStatements` executor (`execHeapStatement`, `execHeapQuery`), parameterized `buildWhereClause`, `streamTableData`, lazy reset snapshots (`canReset`), multi-statement/CTE/backslash-safe `classifySQL`, and sample DB generator.
+- `js/table-view.js`: Paginated data grid (`25/50/100/250`), incremental refresh, `aria-sort` sorting, Record Inspector and Schema modals, and `TableView.escapeHTML`.
+- `js/query-editor.js`: Heap-executed SQL console, starter snippets, 50-item history, multi-result-set selector, paginated results (`50/100/250/500`), destructive confirmation dialog, and result export.
+- `js/record-editor.js`: Modal forms for Insert, Edit, and Delete with `_rowid_` fallback, read-only BLOB/oversized text guards, NULL checkboxes, and `Object.create(null)` field maps.
+- `js/export-manager.js`: Async streaming `exportTableCSV` / `exportTableJSON`, chunked `exportCSV` / `exportJSON`, SheetJS single/multi-table Excel (`.xlsx`) export, CWE-1236 `neutralizeFormula`, `sanitizeFilename`, and `.db` binary download.
+- `js/search-filter.js`: Column-based search and filter builder with inline numeric/range validation.
+- `js/app.js`: Main application coordinator, routing, drag-and-drop and `File` open with `<progress>` telemetry, native `<dialog>` modal controller, status bar, `beforeunload` warning, and `DOMContentLoaded` bootstrap.
 
 ---
 
 ## 17. Development History
+
+### 2026-12-11 - Large-File WASM Fixes, Security Hardening, Accessibility & Docs Sync
+- **User Request**:
+  1. Fix "array out of bounds" errors when opening large files, perform a security audit, apply modern web UI/accessibility improvements, and update documentation.
+- **Work Completed**:
+  - **Large-File & Memory Bounds (`js/database.js`, `js/detector.js`, `js/app.js`)**:
+    - Replaced stack-allocated `db.exec()` / `db.run()` for `.sql` imports and Query Editor queries with heap-allocated `db.iterateStatements` (`execHeapStatement`, `execHeapQuery`) to eliminate Emscripten `stackAlloc` `RuntimeError: memory access out of bounds` crashes on large statements.
+    - Added `Database.open(input, name, { onProgress })` support for `File`/`Blob` directly with 512-byte header-only sniffing before full read, 1 MB chunked UTF-8 `.sql` streaming (`executeSqlStream` + single-pass `createSqlStreamParser`), and 1,000-statement `BEGIN`/`COMMIT` batches.
+    - Eliminated redundant `bytes.slice()` copy on `.db` open, deferred `db.export()` for `.sql` until first write, and disabled reset snapshots for `.db` > 100 MB and `.sql` > 25 MB (`canReset: false`).
+    - Added `> 100 MB` warning toast, `> 300 MB` confirmation modal, `<progress>` loading view, and lazy `COUNT(*)` skip when a database has > 50 tables.
+  - **Data Views, Streaming Exports & Keyless CRUD (`js/table-view.js`, `js/query-editor.js`, `js/search-filter.js`, `js/record-editor.js`, `js/export-manager.js`)**:
+    - Added `Database.streamTableData` and async `ExportManager.exportTableCSV` / `exportTableJSON` for bounded-memory table exports, plus filtered export wiring in `TableView.performTableExport`.
+    - Added paginated SQL query results (`50/100/250/500`), multi-result-set selector, and incremental `TableView` grid refresh preserving `#table-search` focus.
+    - Added `_rowid_` fallback (`includeRowId: true`) in `RecordEditor` for keyless tables (with non-BLOB fallback for `WITHOUT ROWID`), read-only guards for BLOBs and >200 KB text, and inline numeric/range filter validation in `SearchFilter`.
+  - **Security Audit & Remediation (`index.html`, `js/*.js`)**:
+    - Added CSP `<meta>` (`script-src 'self' 'wasm-unsafe-eval'`, `object-src 'none'`, `base-uri 'self'`) and `referrer=no-referrer` in `index.html`; moved bootstrap into `js/app.js` and removed inline `onclick`.
+    - Replaced incomplete DOM XSS escaping with explicit `& < > " '` escaping (`App.escapeHTML`, `TableView.escapeHTML`) and `textContent` modal/error rendering.
+    - Removed raw `opts.whereClause` from `Database.getAllTableData`, enforced parameterized `buildWhereClause` and `ASC`/`DESC` allowlisting, escaped `ALTER TABLE ... ADD KEY` identifiers, and updated `classifySQL` / `isWriteOperation` to scan multi-statement inputs and `WITH` CTEs with `backslashEscapes: false`.
+    - Added CWE-1236 formula neutralization (`neutralizeFormula`) across CSV and Excel headers and cells, `Object.create(null)` + `Object.defineProperty` `__proto__` safety in JSON/CRUD maps, `sanitizeFilename`, and chunked `uint8ToBase64`.
+  - **Native `<dialog>`, Popover API & Responsive Fixes (`index.html`, `css/style.css`, `js/app.js`, `js/notifications.js`)**:
+    - Migrated modals to native `<dialog id="app-dialog">` (`showModal()`, `closedby` + pointer light-dismiss fallback, smart autofocus), added Popover API (`popover="manual"`) notification top-layer sync, `@media (forced-colors: active)`, `@media (prefers-reduced-motion: reduce)`, `@media (pointer: coarse)`, `updateStatusBar()` on reset, and `375x812` mobile overflow fixes.
+  - **Documentation (`README.md`, `db-editing.md`)**:
+    - Updated `README.md` with technology stack badges, Level 0/1/2 Mermaid Data Flow Diagrams, and verified large-file, accessibility, and security details (removing stale claims like column visibility selector and 10-row page size).
+- **Files Modified**:
+  - `index.html`, `css/style.css`, `js/app.js`, `js/database.js`, `js/detector.js`, `js/export-manager.js`, `js/notifications.js`, `js/query-editor.js`, `js/record-editor.js`, `js/search-filter.js`, `js/table-view.js`, `README.md`, `db-editing.md`
+- **Verification Status**:
+  - Implementation: Verified
+  - Testing: Passed for code modules (`node --check js/*.js`, Unicode dash/emoji scan, security re-audit, and Playwright Chromium E2E suite covering sample DB, XSS/`__proto__`/formula/`_rowid_` edge cases, 71 MB `.db`, 125 MB `.db`, 31 MB `.sql`, 9.7 MB single-INSERT `.sql`, and `375x812` responsive viewports with 0 console/page errors); documentation verification pending verifier check.
+  - Documentation: Updated
+
+---
 
 ### 2026-10-14 - Detailed README Documentation and Memory File Migration
 - **User Request**:

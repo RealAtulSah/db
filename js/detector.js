@@ -6,16 +6,49 @@
  */
 const FormatDetector = (() => {
 
+  const SQLITE_MAGIC = 'SQLite format 3\0';
+  const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3', '.db3', '.s3db', '.sl3'];
+
+  function toUint8Array(input) {
+    if (!input) return null;
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) {
+      return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    }
+    return null;
+  }
+
+  function bytesToAscii(bytes, start = 0, maxLen = 512) {
+    if (!bytes || bytes.length === 0) return '';
+    const end = Math.min(bytes.length, start + maxLen);
+    let out = '';
+    for (let i = start; i < end; i++) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
+  }
+
+  function isSqliteMagic(bytes) {
+    if (!bytes || bytes.length < 16) return false;
+    return bytesToAscii(bytes, 0, 16) === SQLITE_MAGIC;
+  }
+
+  function hasNullByte(bytes, maxLen = 512) {
+    const end = Math.min(bytes.length, maxLen);
+    for (let i = 0; i < end; i++) {
+      if (bytes[i] === 0) return true;
+    }
+    return false;
+  }
+
   /** Known format detector functions */
   const DETECTORS = [
     {
       name: 'SQLite',
-      extensions: ['.db', '.sqlite', '.sqlite3', '.db3', '.s3db', '.sl3'],
+      extensions: SQLITE_EXTENSIONS,
       detect(bytes) {
-        // SQLite files start with "SQLite format 3\000"
-        if (bytes.length < 16) return false;
-        const sig = String.fromCharCode(...bytes.slice(0, 16));
-        return sig === 'SQLite format 3\0';
+        return isSqliteMagic(bytes);
       },
       info: 'SQLite 3 database. Fully supported via SQL.js (WebAssembly).'
     },
@@ -23,40 +56,49 @@ const FormatDetector = (() => {
       name: 'SQL Script',
       extensions: ['.sql'],
       detect(bytes, filename) {
-        if (filename && filename.toLowerCase().endsWith('.sql')) return true;
-        if (bytes.length < 2) return false;
-        // Check if text starts with common SQL keywords or comments
-        const sample = String.fromCharCode(...bytes.slice(0, Math.min(bytes.length, 512))).trim();
-        return /^(--|\/\*|CREATE|INSERT|DROP|SELECT|PRAGMA|BEGIN|USE|SET)/i.test(sample);
+        if (getExtension(filename) === '.sql') return true;
+        if (!bytes || bytes.length < 2) return false;
+        if (hasNullByte(bytes, 512)) return false;
+
+        let start = 0;
+        // Skip UTF-8 BOM if present
+        if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+          start = 3;
+        }
+        const sample = bytesToAscii(bytes, start, 512).trim();
+        return /^(--|\/\*|#|CREATE\b|INSERT\b|DROP\b|SELECT\b|PRAGMA\b|BEGIN\b|USE\b|SET\b|REPLACE\b|WITH\b|ALTER\b)/i.test(sample);
       },
       info: 'SQL script or database dump (.sql). Parsed and executed into in-memory SQLite database.'
+    },
+    {
+      name: 'Microsoft Access (ACCDB)',
+      extensions: ['.accdb'],
+      detect(bytes, filename) {
+        if (!bytes || bytes.length < 4) return false;
+        const isJetMagic = bytes[0] === 0x00 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00;
+        if (!isJetMagic) return false;
+        if (bytes.length >= 19 && bytesToAscii(bytes, 4, 15) === 'Standard ACE DB') return true;
+        return getExtension(filename) === '.accdb';
+      },
+      info: 'Microsoft Access (ACE) database. Not supported in browser - requires a dedicated engine or conversion.'
     },
     {
       name: 'Microsoft Access (MDB)',
       extensions: ['.mdb'],
       detect(bytes) {
-        if (bytes.length < 4) return false;
+        if (!bytes || bytes.length < 4) return false;
         return bytes[0] === 0x00 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00;
       },
       info: 'Microsoft Access (Jet) database. Not supported in browser - requires a dedicated engine or conversion.'
     },
     {
-      name: 'Microsoft Access (ACCDB)',
-      extensions: ['.accdb'],
-      detect(bytes) {
-        if (bytes.length < 4) return false;
-        return bytes[0] === 0x00 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00;
-      },
-      info: 'Microsoft Access (ACE) database. Not supported in browser - requires a dedicated engine or conversion.'
-    },
-    {
       name: 'Berkeley DB',
       extensions: ['.db'],
       detect(bytes) {
-        if (bytes.length < 16) return false;
-        // BDB magic at byte 12: 0x00053162 (big-endian) or 0x62310500 (little-endian)
-        const be = (bytes[12] << 24 | bytes[13] << 16 | bytes[14] << 8 | bytes[15]) >>> 0;
-        const le = (bytes[15] << 24 | bytes[14] << 16 | bytes[13] << 8 | bytes[12]) >>> 0;
+        if (!bytes || bytes.length < 16) return false;
+        // BDB magic at byte 12: 0x00053162 (big-endian) or little-endian equivalent
+        const be = ((bytes[12] << 24) | (bytes[13] << 16) | (bytes[14] << 8) | bytes[15]) >>> 0;
+        const le = ((bytes[15] << 24) | (bytes[14] << 16) | (bytes[13] << 8) | bytes[12]) >>> 0;
         return be === 0x00053162 || le === 0x00053162;
       },
       info: 'Berkeley DB file. Not supported in browser - requires the Berkeley DB engine.'
@@ -65,8 +107,8 @@ const FormatDetector = (() => {
       name: 'H2 Database',
       extensions: ['.db', '.h2.db'],
       detect(bytes) {
-        if (bytes.length < 48) return false;
-        const header = String.fromCharCode(...bytes.slice(0, 48));
+        if (!bytes || bytes.length < 48) return false;
+        const header = bytesToAscii(bytes, 0, 48);
         return header.includes('-- H2') || header.includes('H2 Database');
       },
       info: 'H2 Database (Java). Not supported in browser - requires the H2 Java engine.'
@@ -74,7 +116,7 @@ const FormatDetector = (() => {
     {
       name: 'Encrypted / Password-Protected',
       extensions: [],
-      detect(bytes) {
+      detect() {
         return false;
       },
       info: 'The file appears encrypted or password-protected. Cannot be opened without the correct key.'
@@ -83,12 +125,25 @@ const FormatDetector = (() => {
 
   /**
    * Detect the format of a database file.
-   * @param {Uint8Array} bytes  First N bytes of the file (at least 128 recommended)
+   * @param {Uint8Array|ArrayBuffer} inputBytes  First N bytes of the file (at least 128 recommended)
    * @param {string} filename   Original filename
-   * @returns {{ name: string, supported: boolean, info: string, isSqlScript?: boolean }}
+   * @returns {{ name: string, supported: boolean, info: string, extension: string, isSqlScript?: boolean }}
    */
-  function detect(bytes, filename) {
-    const ext = getExtension(filename);
+  function detect(inputBytes, filename) {
+    const bytes = toUint8Array(inputBytes) || new Uint8Array(0);
+    const safeName = typeof filename === 'string' ? filename : '';
+    const ext = getExtension(safeName);
+
+    // Always prefer binary SQLite signature if present, even if renamed to .sql
+    if (isSqliteMagic(bytes)) {
+      return {
+        name: 'SQLite',
+        supported: true,
+        info: 'SQLite 3 database. Fully supported via SQL.js (WebAssembly).',
+        extension: ext,
+        isSqlScript: false
+      };
+    }
 
     if (ext === '.sql') {
       return {
@@ -101,7 +156,7 @@ const FormatDetector = (() => {
     }
 
     for (const d of DETECTORS) {
-      if (d.detect(bytes, filename)) {
+      if (d.detect(bytes, safeName)) {
         const isSupported = d.name === 'SQLite' || d.name === 'SQL Script';
         return {
           name: d.name,
@@ -114,8 +169,7 @@ const FormatDetector = (() => {
     }
 
     // Fallback: check extension
-    const sqliteExts = ['.db', '.sqlite', '.sqlite3', '.db3', '.s3db', '.sl3'];
-    if (sqliteExts.includes(ext)) {
+    if (SQLITE_EXTENSIONS.includes(ext)) {
       return {
         name: 'Unknown',
         supported: false,
@@ -133,13 +187,15 @@ const FormatDetector = (() => {
   }
 
   /**
-   * Validate that a file is a valid SQLite database by checking the header more thoroughly.
+   * Validate that a file is a valid SQLite database by checking the header thoroughly.
    */
-  function validateSQLiteHeader(bytes) {
-    if (bytes.length < 100) return { valid: false, reason: 'File too small to be a valid SQLite database.' };
+  function validateSQLiteHeader(inputBytes) {
+    const bytes = toUint8Array(inputBytes);
+    if (!bytes || bytes.length < 100) {
+      return { valid: false, reason: 'File too small to be a valid SQLite database.' };
+    }
 
-    const sig = String.fromCharCode(...bytes.slice(0, 16));
-    if (sig !== 'SQLite format 3\0') {
+    if (!isSqliteMagic(bytes)) {
       return { valid: false, reason: 'Missing SQLite file signature.' };
     }
 
@@ -155,7 +211,7 @@ const FormatDetector = (() => {
   }
 
   function getExtension(filename) {
-    if (!filename) return '';
+    if (typeof filename !== 'string' || !filename) return '';
     const dot = filename.lastIndexOf('.');
     return dot >= 0 ? filename.substring(dot).toLowerCase() : '';
   }
